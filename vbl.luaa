@@ -34,40 +34,6 @@ LocalPlayer.CharacterAdded:Connect(function()
     history = {}
     realCF = nil
     updateLocal()
-    if CONFIG.HitboxGrow then
-        task.wait(0.15)
-        if CONFIG.HitboxGrow then
-            local char = LocalPlayer.Character
-            if char then
-                local cam = Workspace.CurrentCamera
-                if cam then
-                    for _, part in ipairs(char:GetDescendants()) do
-                        if part:IsA("BasePart") then
-                            local name = part.Name
-                            local parentName = part.Parent and part.Parent.Name or ""
-                            local match = false
-                            for _, target in ipairs(CONFIG.HitboxNames) do
-                                if name == target or string.find(parentName, target, 1, true) then
-                                    match = true
-                                    break
-                                end
-                            end
-                            if match then
-                                local base = originalSizes[part] or part.Size
-                                originalSizes[part] = base
-                                local dist = (part.Position - cam.CFrame.Position).Magnitude
-                                if dist < 1 then dist = 1 end
-                                local visibleHeight = 2 * dist * math.tan(math.rad(cam.FieldOfView) / 2)
-                                local studsPerPixel = visibleHeight / cam.ViewportSize.Y
-                                local grow = CONFIG.GrowPixels * studsPerPixel
-                                part.Size = base + Vector3.new(grow, grow, grow)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
 end)
 updateLocal()
 
@@ -227,6 +193,7 @@ local sg = Instance.new("ScreenGui")
 sg.Name = "PotatoVBL"
 sg.ResetOnSpawn = false
 sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+sg.DisplayOrder = 999999
 sg.Parent = parentGui
 
 local main = Instance.new("Frame")
@@ -235,7 +202,7 @@ main.Position = UDim2.new(0, 20, 0, 80)
 main.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 main.BorderSizePixel = 0
 main.Active = true
-main.Visible = false
+main.Visible = true
 main.Parent = sg
 local uic = Instance.new("UICorner")
 uic.CornerRadius = UDim.new(0, 8)
@@ -425,10 +392,18 @@ closeBtn.MouseButton1Click:Connect(function()
     main.Visible = false
 end)
 
+local mHeld = false
 UserInputService.InputBegan:Connect(function(input, gp)
-    if gp then return end
     if input.KeyCode == Enum.KeyCode.M then
-        main.Visible = not main.Visible
+        if not mHeld then
+            mHeld = true
+            main.Visible = not main.Visible
+        end
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.KeyCode == Enum.KeyCode.M then
+        mHeld = false
     end
 end)
 
