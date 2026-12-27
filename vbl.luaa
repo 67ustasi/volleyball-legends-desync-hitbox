@@ -5,7 +5,7 @@ local LocalPlayer = Players.LocalPlayer
 
 local CONFIG = {
     Desync = false,
-    DesyncDelay = 0.4,
+    DesyncDelay = 0.3,
     HitboxGrow = false,
     GrowPixels = 2,
     ReapplyInterval = 0.2,
@@ -15,21 +15,26 @@ local CONFIG = {
     },
 }
 
+local RESTORE_BIND_NAME = "PotatoVBL_RestoreRealCF"
 local history = {}
 local realCF = nil
 local desyncHeartbeatConn = nil
-local desyncRenderConn = nil
 
 local function stopDesync()
-    if desyncHeartbeatConn then desyncHeartbeatConn:Disconnect() desyncHeartbeatConn = nil end
-    if desyncRenderConn then desyncRenderConn:Disconnect() desyncRenderConn = nil end
+    if desyncHeartbeatConn then
+        desyncHeartbeatConn:Disconnect()
+        desyncHeartbeatConn = nil
+    end
+    pcall(function()
+        RunService:UnbindFromRenderStep(RESTORE_BIND_NAME)
+    end)
     history = {}
-    if realCF then
-        local char = LocalPlayer.Character
-        if char then
-            local root = char:FindFirstChild("HumanoidRootPart")
-            if root then root.CFrame = realCF end
-        end
+    local char = LocalPlayer.Character
+    if char then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if root and realCF then root.CFrame = realCF end
+        if hum then hum.CameraOffset = Vector3.zero end
     end
     realCF = nil
 end
@@ -38,6 +43,20 @@ local function startDesync()
     if desyncHeartbeatConn then return end
     history = {}
     realCF = nil
+
+    pcall(function()
+        RunService:UnbindFromRenderStep(RESTORE_BIND_NAME)
+    end)
+
+    RunService:BindToRenderStep(RESTORE_BIND_NAME, Enum.RenderPriority.Camera.Value - 1, function()
+        if not CONFIG.Desync then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if root and realCF then
+            root.CFrame = realCF
+        end
+    end)
 
     desyncHeartbeatConn = RunService.Heartbeat:Connect(function()
         if not CONFIG.Desync then return end
@@ -56,7 +75,7 @@ local function startDesync()
         end
 
         local targetTime = now - CONFIG.DesyncDelay
-        local delayedCF = nil
+        local delayedCF = realCF
         for i = 1, #history do
             if history[i].t <= targetTime then
                 delayedCF = history[i].cf
@@ -64,18 +83,7 @@ local function startDesync()
             end
         end
 
-        if delayedCF then
-            root.CFrame = delayedCF
-        end
-    end)
-
-    desyncRenderConn = RunService.RenderStepped:Connect(function()
-        if not CONFIG.Desync then return end
-        local char = LocalPlayer.Character
-        if not char then return end
-        local root = char:FindFirstChild("HumanoidRootPart")
-        if not root or not realCF then return end
-        root.CFrame = realCF
+        root.CFrame = delayedCF
     end)
 end
 
@@ -238,7 +246,7 @@ local function makeToggle(y, text)
     return btn
 end
 
-local desyncBtn = makeToggle(42, "Desync 0.4s: OFF")
+local desyncBtn = makeToggle(42, "Desync 0.3s: OFF")
 local hitboxBtn = makeToggle(84, "Hitbox Grow: OFF")
 
 local minusBtn = Instance.new("TextButton")
@@ -280,7 +288,7 @@ pc.CornerRadius = UDim.new(0, 6)
 pc.Parent = plusBtn
 
 local function refreshDesync()
-    desyncBtn.Text = "Desync 0.4s: " .. (CONFIG.Desync and "ON" or "OFF")
+    desyncBtn.Text = "Desync 0.3s: " .. (CONFIG.Desync and "ON" or "OFF")
     desyncBtn.BackgroundColor3 = CONFIG.Desync and ON_COLOR or OFF_COLOR
 end
 
