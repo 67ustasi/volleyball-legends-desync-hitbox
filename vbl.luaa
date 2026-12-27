@@ -380,7 +380,7 @@ minusBtn.MouseButton1Click:Connect(function()
 end)
 
 plusBtn.MouseButton1Click:Connect(function()
-    CONFIG.GrowPixels = CONFIG.GrowPixels + 1
+    CONFIG.GrowPixels = math.min(50, CONFIG.GrowPixels + 1)
     pxLabel.Text = "Grow: " .. tostring(CONFIG.GrowPixels) .. " px"
     if CONFIG.HitboxGrow then
         restoreHitboxes()
