@@ -1,105 +1,76 @@
-local Players           = game:GetService("Players")
-local RunService        = game:GetService("RunService")
-local UserInputService  = game:GetService("UserInputService")
-local Workspace         = game:GetService("Workspace")
-local LocalPlayer       = Players.LocalPlayer
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
 
 local CONFIG = {
-    Desync           = false,
-    DesyncDelay      = 0.25,
-    HitboxGrow       = false,
-    GrowPixels       = 2,
-    BallHitbox       = false,
-    BallGrowPixels   = 4,
-    AutoHit          = false,
-    AutoHitRange     = 28,
-    AutoHitCooldown  = 0.15,
-    AntiRagdoll      = true,
-    AntiVoid         = true,
-    SpeedHack        = false,
-    SpeedValue       = 24,
-    JumpPower        = 50,
-    ESP              = false,
-    Fly              = false,
-    FlySpeed         = 60,
+    Desync = false,
+    DesyncDelay = 0.25,
+    HitboxGrow = false,
+    GrowPixels = 2,
+    ReapplyInterval = 0.25,
+    HitboxNames = {
+        "ReceiveHitbox", "ReceiverHitbox", "ReceivingHitbox",
+        "BumpHitbox", "Hitbox"
+    },
 }
 
-local HITBOX_NAMES = {
-    "ReceiveHitbox", "ReceiverHitbox", "ReceivingHitbox",
-    "BumpHitbox", "Hitbox"
-}
-
-local LocalChar, LocalRoot, LocalHum = nil, nil, nil
+local LocalChar, LocalRoot = nil, nil
 local originalSizes = setmetatable({}, { __mode = "k" })
-local lastAutoHit = 0
-local cachedBall = nil
-local lastBallScan = 0
+local BIND_NAME = "PotatoVBL_DesyncRestore"
+local history = {}
+local realCF = nil
+local desyncHeartbeatConn = nil
 
 local function updateLocal()
     LocalChar = LocalPlayer.Character
-    if LocalChar then
-        LocalRoot = LocalChar:FindFirstChild("HumanoidRootPart")
-        LocalHum  = LocalChar:FindFirstChildOfClass("Humanoid")
-    else
-        LocalRoot, LocalHum = nil, nil
-    end
+    LocalRoot = LocalChar and LocalChar:FindFirstChild("HumanoidRootPart") or nil
 end
 
 LocalPlayer.CharacterAdded:Connect(function()
     task.wait(0.35)
     originalSizes = setmetatable({}, { __mode = "k" })
+    history = {}
+    realCF = nil
     updateLocal()
+    if CONFIG.HitboxGrow then
+        task.wait(0.15)
+        if CONFIG.HitboxGrow then
+            local function apply()
+                local char = LocalPlayer.Character
+                if not char then return end
+                local cam = Workspace.CurrentCamera
+                if not cam then return end
+                for _, part in ipairs(char:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        local name = part.Name
+                        local parentName = part.Parent and part.Parent.Name or ""
+                        local match = false
+                        for _, target in ipairs(CONFIG.HitboxNames) do
+                            if name == target or string.find(parentName, target, 1, true) then
+                                match = true
+                                break
+                            end
+                        end
+                        if match then
+                            local base = originalSizes[part] or part.Size
+                            originalSizes[part] = base
+                            local dist = (part.Position - cam.CFrame.Position).Magnitude
+                            if dist < 1 then dist = 1 end
+                            local visibleHeight = 2 * dist * math.tan(math.rad(cam.FieldOfView) / 2)
+                            local studsPerPixel = visibleHeight / cam.ViewportSize.Y
+                            local grow = CONFIG.GrowPixels * studsPerPixel
+                            part.Size = base + Vector3.new(grow, grow, grow)
+                        end
+                    end
+                end
+            end
+            apply()
+        end
+    end
 end)
 updateLocal()
-
-local function scanBall()
-    local now = os.clock()
-    if cachedBall and cachedBall.Parent and now - lastBallScan < 0.5 then
-        return cachedBall
-    end
-    if now - lastBallScan < 0.1 then
-        return cachedBall
-    end
-    lastBallScan = now
-    cachedBall = nil
-
-    for _, name in ipairs({ "Ball", "Volleyball", "GameBall" }) do
-        local b = Workspace:FindFirstChild(name, true)
-        if b and b:IsA("BasePart") then
-            cachedBall = b
-            return b
-        end
-    end
-
-    local ok, result = pcall(function()
-        for _, d in ipairs(Workspace:GetDescendants()) do
-            if d:IsA("BasePart") and d.Name:lower():find("ball") then
-                return d
-            end
-        end
-    end)
-    if ok and result then
-        cachedBall = result
-    end
-    return cachedBall
-end
-
-local function getEnemies()
-    local list = {}
-    if not LocalRoot then return list end
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Character then
-            local root = plr.Character:FindFirstChild("HumanoidRootPart")
-            local hum  = plr.Character:FindFirstChildOfClass("Humanoid")
-            if root and hum and hum.Health > 0 then
-                local dist = (root.Position - LocalRoot.Position).Magnitude
-                table.insert(list, { plr = plr, root = root, hum = hum, dist = dist })
-            end
-        end
-    end
-    table.sort(list, function(a, b) return a.dist < b.dist end)
-    return list
-end
 
 local function pixelsToStuds(part, pixels)
     local cam = Workspace.CurrentCamera
@@ -111,10 +82,10 @@ local function pixelsToStuds(part, pixels)
     return pixels * studsPerPixel
 end
 
-local function isTargetHitbox(part)
+local function isTargetPart(part)
     local name = part.Name
     local parentName = part.Parent and part.Parent.Name or ""
-    for _, target in ipairs(HITBOX_NAMES) do
+    for _, target in ipairs(CONFIG.HitboxNames) do
         if name == target or string.find(parentName, target, 1, true) then
             return true
         end
@@ -125,10 +96,8 @@ end
 local function growHitboxes()
     local char = LocalPlayer.Character
     if not char then return end
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
     for _, part in ipairs(char:GetDescendants()) do
-        if part:IsA("BasePart") and isTargetHitbox(part) then
+        if part:IsA("BasePart") and isTargetPart(part) then
             local base = originalSizes[part] or part.Size
             originalSizes[part] = base
             local grow = pixelsToStuds(part, CONFIG.GrowPixels)
@@ -151,48 +120,6 @@ local function restoreHitboxes()
     end
 end
 
-local function growBallHitbox()
-    local ball = scanBall()
-    if not ball or not ball.Parent then return end
-    local base = originalSizes[ball] or ball.Size
-    originalSizes[ball] = base
-    local grow = pixelsToStuds(ball, CONFIG.BallGrowPixels)
-    ball.Size = base + Vector3.new(grow, grow, grow)
-end
-
-local function restoreBallHitbox()
-    for part, base in pairs(originalSizes) do
-        if part and part.Parent and part ~= LocalRoot then
-            part.Size = base
-            originalSizes[part] = nil
-        end
-    end
-end
-
-local BIND_NAME = "PotatoVBL_DesyncRestore"
-local history = {}
-local realCF = nil
-local desyncHeartbeatConn = nil
-
-local function stopDesync()
-    if desyncHeartbeatConn then
-        desyncHeartbeatConn:Disconnect()
-        desyncHeartbeatConn = nil
-    end
-    pcall(function()
-        RunService:UnbindFromRenderStep(BIND_NAME)
-    end)
-    history = {}
-    local char = LocalPlayer.Character
-    if char then
-        local root = char:FindFirstChild("HumanoidRootPart")
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        if root and realCF then root.CFrame = realCF end
-        if hum then hum.CameraOffset = Vector3.zero end
-    end
-    realCF = nil
-end
-
 local function sampleHistory(now, delay)
     local target = now - delay
     local n = #history
@@ -213,6 +140,29 @@ local function sampleHistory(now, delay)
     return history[n].cf
 end
 
+local function stopDesync()
+    if desyncHeartbeatConn then
+        desyncHeartbeatConn:Disconnect()
+        desyncHeartbeatConn = nil
+    end
+    pcall(function()
+        RunService:UnbindFromRenderStep(BIND_NAME)
+    end)
+    history = {}
+    local char = LocalPlayer.Character
+    if char then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if root and realCF then
+            root.CFrame = realCF
+        end
+        if hum then
+            hum.CameraOffset = Vector3.zero
+        end
+    end
+    realCF = nil
+end
+
 local function startDesync()
     if desyncHeartbeatConn then return end
     history = {}
@@ -227,8 +177,12 @@ local function startDesync()
         if not char then return end
         local root = char:FindFirstChild("HumanoidRootPart")
         local hum = char:FindFirstChildOfClass("Humanoid")
-        if root and realCF then root.CFrame = realCF end
-        if hum then hum.CameraOffset = Vector3.zero end
+        if root and realCF then
+            root.CFrame = realCF
+        end
+        if hum then
+            hum.CameraOffset = Vector3.zero
+        end
     end)
 
     desyncHeartbeatConn = RunService.Heartbeat:Connect(function()
@@ -237,168 +191,31 @@ local function startDesync()
         if not char then return end
         local root = char:FindFirstChild("HumanoidRootPart")
         if not root then return end
+
         local now = os.clock()
         local cf = root.CFrame
         realCF = cf
+
         table.insert(history, 1, { t = now, cf = cf })
         local maxAge = CONFIG.DesyncDelay + 0.5
         while #history > 0 and (now - history[#history].t) > maxAge do
             table.remove(history)
         end
+
         if (now - history[#history].t) >= CONFIG.DesyncDelay then
             local delayed = sampleHistory(now, CONFIG.DesyncDelay)
-            if delayed then root.CFrame = delayed end
+            if delayed then
+                root.CFrame = delayed
+            end
         end
     end)
 end
 
-local toggleAccum = 0
-RunService.Heartbeat:Connect(function(dt)
-    toggleAccum += dt
-    if toggleAccum < 0.05 then return end
-    toggleAccum = 0
-
-    updateLocal()
-    if not LocalChar or not LocalRoot or not LocalHum then return end
-
-    if CONFIG.AntiRagdoll then
-        for _, v in ipairs(LocalChar:GetDescendants()) do
-            if v:IsA("BoolValue") and v.Name == "Ragdolled" and v.Value then
-                v.Value = false
-            end
-        end
-        if LocalHum.PlatformStand then LocalHum.PlatformStand = false end
-    end
-
-    if CONFIG.AntiVoid and LocalRoot.Position.Y < -50 then
-        LocalRoot.CFrame = CFrame.new(0, 50, 0)
-        if LocalRoot.AssemblyLinearVelocity then
-            LocalRoot.AssemblyLinearVelocity = Vector3.zero
-        end
-    end
-
-    if CONFIG.SpeedHack then
-        LocalHum.WalkSpeed = CONFIG.SpeedValue
-    end
-    LocalHum.JumpPower = CONFIG.JumpPower
-
-    if CONFIG.HitboxGrow then growHitboxes() end
-    if CONFIG.BallHitbox then growBallHitbox() end
-end)
-
-RunService.Heartbeat:Connect(function()
-    if CONFIG.Fly and LocalRoot then
-        if not LocalRoot:FindFirstChild("PotatoFly") then
-            local bv = Instance.new("BodyVelocity")
-            bv.Name = "PotatoFly"
-            bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-            bv.Velocity = Vector3.zero
-            bv.Parent = LocalRoot
-        end
-        local bv = LocalRoot:FindFirstChild("PotatoFly")
-        if bv then
-            local cam = Workspace.CurrentCamera
-            local move = Vector3.zero
-            if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += cam.CFrame.LookVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= cam.CFrame.LookVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= cam.CFrame.RightVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += cam.CFrame.RightVector end
-            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.new(0, 1, 0) end
-            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.new(0, 1, 0) end
-            bv.Velocity = move * CONFIG.FlySpeed
-        end
-    else
-        if LocalRoot then
-            local bv = LocalRoot:FindFirstChild("PotatoFly")
-            if bv then bv:Destroy() end
-        end
-    end
-end)
-
-RunService.Heartbeat:Connect(function()
-    if not CONFIG.AutoHit or not LocalRoot then return end
-    local ball = scanBall()
-    if not ball or not ball.Parent then return end
-    local dist = (ball.Position - LocalRoot.Position).Magnitude
-    if dist <= CONFIG.AutoHitRange then
-        local now = os.clock()
-        if now - lastAutoHit >= CONFIG.AutoHitCooldown then
-            lastAutoHit = now
-            local vim = game:GetService("VirtualInputManager")
-            vim:SendMouseButtonEvent(0, 0, 0, true, game, 0)
-            task.wait(0.03)
-            vim:SendMouseButtonEvent(0, 0, 0, false, game, 0)
-        end
-    end
-end)
-
-local espFolder = Instance.new("Folder")
-espFolder.Name = "PotatoVBL_ESP"
-espFolder.Parent = (gethui and gethui()) or game:GetService("CoreGui")
-
-local espLabels = {}
-
-RunService.RenderStepped:Connect(function()
-    if not CONFIG.ESP then
-        for _, lbl in pairs(espLabels) do
-            if lbl and lbl.Parent then lbl:Destroy() end
-        end
-        table.clear(espLabels)
-        return
-    end
-
-    local cam = Workspace.CurrentCamera
-    local active = {}
-
-    local ball = scanBall()
-    if ball and ball.Parent then
-        local pos, onScreen = cam:WorldToViewportPoint(ball.Position)
-        if onScreen then
-            local key = "BALL"
-            local lbl = espLabels[key]
-            if not lbl or not lbl.Parent then
-                lbl = Instance.new("TextLabel")
-                lbl.Size = UDim2.new(0, 100, 0, 22)
-                lbl.BackgroundTransparency = 1
-                lbl.Text = "BALL"
-                lbl.TextColor3 = Color3.fromRGB(255, 220, 80)
-                lbl.TextStrokeTransparency = 0.4
-                lbl.TextScaled = true
-                lbl.Font = Enum.Font.Code
-                lbl.Parent = espFolder
-                espLabels[key] = lbl
-            end
-            lbl.Position = UDim2.new(0, pos.X - 50, 0, pos.Y - 22)
-            active[key] = true
-        end
-    end
-
-    for _, e in ipairs(getEnemies()) do
-        local pos, onScreen = cam:WorldToViewportPoint(e.root.Position + Vector3.new(0, 3, 0))
-        if onScreen then
-            local key = e.plr.Name
-            local lbl = espLabels[key]
-            if not lbl or not lbl.Parent then
-                lbl = Instance.new("TextLabel")
-                lbl.Size = UDim2.new(0, 140, 0, 24)
-                lbl.BackgroundTransparency = 1
-                lbl.TextColor3 = Color3.fromRGB(255, 90, 90)
-                lbl.TextStrokeTransparency = 0.4
-                lbl.TextScaled = true
-                lbl.Font = Enum.Font.Code
-                lbl.Parent = espFolder
-                espLabels[key] = lbl
-            end
-            lbl.Position = UDim2.new(0, pos.X - 70, 0, pos.Y - 24)
-            lbl.Text = string.format("%s | %dm", e.plr.Name, math.floor(e.dist))
-            active[key] = true
-        end
-    end
-
-    for k, lbl in pairs(espLabels) do
-        if not active[k] and lbl and lbl.Parent then
-            lbl:Destroy()
-            espLabels[k] = nil
+task.spawn(function()
+    while true do
+        task.wait(CONFIG.ReapplyInterval)
+        if CONFIG.HitboxGrow then
+            growHitboxes()
         end
     end
 end)
@@ -410,15 +227,15 @@ if oldGui then oldGui:Destroy() end
 local sg = Instance.new("ScreenGui")
 sg.Name = "PotatoVBL"
 sg.ResetOnSpawn = false
+sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 sg.Parent = parentGui
 
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 280, 0, 560)
-main.Position = UDim2.new(0, 20, 0, 60)
-main.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+main.Size = UDim2.new(0, 240, 0, 175)
+main.Position = UDim2.new(0, 20, 0, 80)
+main.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 main.BorderSizePixel = 0
 main.Active = true
-main.Visible = false
 main.Parent = sg
 local uic = Instance.new("UICorner")
 uic.CornerRadius = UDim.new(0, 8)
@@ -426,7 +243,7 @@ uic.Parent = main
 
 local title = Instance.new("Frame")
 title.Size = UDim2.new(1, 0, 0, 32)
-title.BackgroundColor3 = Color3.fromRGB(34, 34, 42)
+title.BackgroundColor3 = Color3.fromRGB(36, 36, 44)
 title.BorderSizePixel = 0
 title.Parent = main
 local tc = Instance.new("UICorner")
@@ -434,226 +251,168 @@ tc.CornerRadius = UDim.new(0, 8)
 tc.Parent = title
 
 local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1, -40, 1, 0)
+titleLbl.Size = UDim2.new(1, -44, 1, 0)
 titleLbl.Position = UDim2.new(0, 10, 0, 0)
 titleLbl.BackgroundTransparency = 1
-titleLbl.Text = "Potato VBL [M]"
-titleLbl.TextColor3 = Color3.fromRGB(230, 230, 235)
+titleLbl.Text = "Potato VBL"
+titleLbl.TextColor3 = Color3.fromRGB(220, 220, 230)
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 titleLbl.Font = Enum.Font.GothamBold
 titleLbl.TextSize = 14
-titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 titleLbl.Parent = title
 
 local closeBtn = Instance.new("TextButton")
 closeBtn.Size = UDim2.new(0, 28, 0, 28)
-closeBtn.Position = UDim2.new(1, -30, 0, 2)
+closeBtn.Position = UDim2.new(1, -32, 0, 2)
 closeBtn.BackgroundTransparency = 1
 closeBtn.Text = "X"
-closeBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
+closeBtn.TextColor3 = Color3.fromRGB(200, 200, 210)
 closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 14
 closeBtn.Parent = title
 
-local ON_COLOR  = Color3.fromRGB(46, 125, 50)
-local OFF_COLOR = Color3.fromRGB(55, 55, 65)
+local ON_COLOR = Color3.fromRGB(46, 125, 50)
+local OFF_COLOR = Color3.fromRGB(68, 68, 78)
 
-local function addToggle(y, label, getVal, setVal, onChange)
+local function makeToggle(y, text)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -20, 0, 28)
+    btn.Size = UDim2.new(1, -20, 0, 34)
     btn.Position = UDim2.new(0, 10, 0, y)
-    btn.BackgroundColor3 = getVal() and ON_COLOR or OFF_COLOR
+    btn.BackgroundColor3 = OFF_COLOR
     btn.BorderSizePixel = 0
-    btn.Text = label .. (getVal() and ": ON" or ": OFF")
+    btn.Text = text
     btn.TextColor3 = Color3.fromRGB(240, 240, 240)
     btn.Font = Enum.Font.Gotham
-    btn.TextSize = 12
+    btn.TextSize = 13
+    btn.AutoButtonColor = true
     btn.Parent = main
     local c = Instance.new("UICorner")
     c.CornerRadius = UDim.new(0, 6)
     c.Parent = btn
-    btn.MouseButton1Click:Connect(function()
-        setVal(not getVal())
-        btn.Text = label .. (getVal() and ": ON" or ": OFF")
-        btn.BackgroundColor3 = getVal() and ON_COLOR or OFF_COLOR
-        if onChange then onChange() end
-    end)
     return btn
 end
 
-local function addSlider(y, label, getVal, setVal, min, max, step, fmt)
-    local holder = Instance.new("Frame")
-    holder.Size = UDim2.new(1, -20, 0, 40)
-    holder.Position = UDim2.new(0, 10, 0, y)
-    holder.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
-    holder.BorderSizePixel = 0
-    holder.Parent = main
-    local hc = Instance.new("UICorner")
-    hc.CornerRadius = UDim.new(0, 6)
-    hc.Parent = holder
+local desyncBtn = makeToggle(42, "Desync: OFF")
+local hitboxBtn = makeToggle(84, "Hitbox Grow: OFF")
 
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -12, 0, 18)
-    lbl.Position = UDim2.new(0, 6, 0, 2)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = label .. ": " .. string.format(fmt, getVal())
-    lbl.TextColor3 = Color3.fromRGB(230, 230, 235)
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 12
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = holder
+local minusBtn = Instance.new("TextButton")
+minusBtn.Size = UDim2.new(0, 40, 0, 30)
+minusBtn.Position = UDim2.new(0, 10, 0, 128)
+minusBtn.BackgroundColor3 = Color3.fromRGB(52, 52, 62)
+minusBtn.BorderSizePixel = 0
+minusBtn.Text = "-"
+minusBtn.TextColor3 = Color3.fromRGB(240, 240, 240)
+minusBtn.Font = Enum.Font.GothamBold
+minusBtn.TextSize = 16
+minusBtn.Parent = main
+local mc = Instance.new("UICorner")
+mc.CornerRadius = UDim.new(0, 6)
+mc.Parent = minusBtn
 
-    local minus = Instance.new("TextButton")
-    minus.Size = UDim2.new(0, 28, 0, 16)
-    minus.Position = UDim2.new(0, 6, 0, 21)
-    minus.BackgroundColor3 = OFF_COLOR
-    minus.BorderSizePixel = 0
-    minus.Text = "-"
-    minus.TextColor3 = Color3.fromRGB(240, 240, 240)
-    minus.Font = Enum.Font.GothamBold
-    minus.TextSize = 12
-    minus.Parent = holder
-    local mcc = Instance.new("UICorner")
-    mcc.CornerRadius = UDim.new(0, 4)
-    mcc.Parent = minus
+local pxLabel = Instance.new("TextLabel")
+pxLabel.Size = UDim2.new(1, -110, 0, 30)
+pxLabel.Position = UDim2.new(0, 55, 0, 128)
+pxLabel.BackgroundTransparency = 1
+pxLabel.Text = tostring(CONFIG.GrowPixels)
+pxLabel.TextColor3 = Color3.fromRGB(220, 220, 230)
+pxLabel.Font = Enum.Font.Gotham
+pxLabel.TextSize = 13
+pxLabel.Parent = main
 
-    local plus = Instance.new("TextButton")
-    plus.Size = UDim2.new(0, 28, 0, 16)
-    plus.Position = UDim2.new(1, -34, 0, 21)
-    plus.BackgroundColor3 = OFF_COLOR
-    plus.BorderSizePixel = 0
-    plus.Text = "+"
-    plus.TextColor3 = Color3.fromRGB(240, 240, 240)
-    plus.Font = Enum.Font.GothamBold
-    plus.TextSize = 12
-    plus.Parent = holder
-    local pcc = Instance.new("UICorner")
-    pcc.CornerRadius = UDim.new(0, 4)
-    pcc.Parent = plus
+local plusBtn = Instance.new("TextButton")
+plusBtn.Size = UDim2.new(0, 40, 0, 30)
+plusBtn.Position = UDim2.new(1, -50, 0, 128)
+plusBtn.BackgroundColor3 = Color3.fromRGB(52, 52, 62)
+plusBtn.BorderSizePixel = 0
+plusBtn.Text = "+"
+plusBtn.TextColor3 = Color3.fromRGB(240, 240, 240)
+plusBtn.Font = Enum.Font.GothamBold
+plusBtn.TextSize = 16
+plusBtn.Parent = main
+local pc = Instance.new("UICorner")
+pc.CornerRadius = UDim.new(0, 6)
+pc.Parent = plusBtn
 
-    local bar = Instance.new("Frame")
-    bar.Size = UDim2.new(1, -82, 0, 16)
-    bar.Position = UDim2.new(0, 40, 0, 21)
-    bar.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
-    bar.BorderSizePixel = 0
-    bar.Parent = holder
-    local bcc = Instance.new("UICorner")
-    bcc.CornerRadius = UDim.new(0, 4)
-    bcc.Parent = bar
-
-    local fill = Instance.new("Frame")
-    fill.Size = UDim2.new((getVal() - min) / (max - min), 0, 1, 0)
-    fill.BackgroundColor3 = Color3.fromRGB(46, 125, 50)
-    fill.BorderSizePixel = 0
-    fill.Parent = bar
-    local fcc = Instance.new("UICorner")
-    fcc.CornerRadius = UDim.new(0, 4)
-    fcc.Parent = fill
-
-    local function refresh()
-        local v = getVal()
-        lbl.Text = label .. ": " .. string.format(fmt, v)
-        fill.Size = UDim2.new((v - min) / (max - min), 0, 1, 0)
-    end
-
-    minus.MouseButton1Click:Connect(function()
-        setVal(math.max(min, getVal() - step))
-        refresh()
-    end)
-    plus.MouseButton1Click:Connect(function()
-        setVal(math.min(max, getVal() + step))
-        refresh()
-    end)
-    return refresh
+local function refreshDesync()
+    desyncBtn.Text = "Desync: " .. (CONFIG.Desync and "ON" or "OFF")
+    desyncBtn.BackgroundColor3 = CONFIG.Desync and ON_COLOR or OFF_COLOR
 end
 
-local yPos = 42
+local function refreshHitbox()
+    hitboxBtn.Text = "Hitbox Grow: " .. (CONFIG.HitboxGrow and "ON" or "OFF")
+    hitboxBtn.BackgroundColor3 = CONFIG.HitboxGrow and ON_COLOR or OFF_COLOR
+end
 
-addToggle(yPos, "Desync", function() return CONFIG.Desync end, function(v)
-    CONFIG.Desync = v
-    if v then startDesync() else stopDesync() end
+desyncBtn.MouseButton1Click:Connect(function()
+    CONFIG.Desync = not CONFIG.Desync
+    if CONFIG.Desync then startDesync() else stopDesync() end
+    refreshDesync()
 end)
-yPos = yPos + 32
 
-addSlider(yPos, "Desync Delay (s)", function() return CONFIG.DesyncDelay end,
-    function(v) CONFIG.DesyncDelay = v end, 0.05, 0.6, 0.05, "%.2f")
-yPos = yPos + 44
-
-addToggle(yPos, "Hitbox Grow", function() return CONFIG.HitboxGrow end, function(v)
-    CONFIG.HitboxGrow = v
-    if v then growHitboxes() else restoreHitboxes() end
+hitboxBtn.MouseButton1Click:Connect(function()
+    CONFIG.HitboxGrow = not CONFIG.HitboxGrow
+    if CONFIG.HitboxGrow then growHitboxes() else restoreHitboxes() end
+    refreshHitbox()
 end)
-yPos = yPos + 32
 
-addSlider(yPos, "Hitbox Grow (px)", function() return CONFIG.GrowPixels end,
-    function(v) CONFIG.GrowPixels = v; if CONFIG.HitboxGrow then restoreHitboxes(); growHitboxes() end end,
-    0, 20, 1, "%.0f")
-yPos = yPos + 44
-
-addToggle(yPos, "Ball Hitbox", function() return CONFIG.BallHitbox end, function(v)
-    CONFIG.BallHitbox = v
-    if not v then restoreBallHitbox() end
-end)
-yPos = yPos + 32
-
-addSlider(yPos, "Ball Grow (px)", function() return CONFIG.BallGrowPixels end,
-    function(v) CONFIG.BallGrowPixels = v; if CONFIG.BallHitbox then restoreBallHitbox(); growBallHitbox() end end,
-    0, 30, 1, "%.0f")
-yPos = yPos + 44
-
-addToggle(yPos, "Auto Hit", function() return CONFIG.AutoHit end, function(v) CONFIG.AutoHit = v end)
-yPos = yPos + 32
-
-addSlider(yPos, "Auto Hit Range", function() return CONFIG.AutoHitRange end,
-    function(v) CONFIG.AutoHitRange = v end, 5, 60, 1, "%.0f")
-yPos = yPos + 44
-
-addToggle(yPos, "Anti Ragdoll", function() return CONFIG.AntiRagdoll end, function(v) CONFIG.AntiRagdoll = v end)
-yPos = yPos + 32
-
-addToggle(yPos, "Anti Void", function() return CONFIG.AntiVoid end, function(v) CONFIG.AntiVoid = v end)
-yPos = yPos + 32
-
-addToggle(yPos, "Speed Hack", function() return CONFIG.SpeedHack end, function(v) CONFIG.SpeedHack = v end)
-yPos = yPos + 32
-
-addSlider(yPos, "Speed Value", function() return CONFIG.SpeedValue end,
-    function(v) CONFIG.SpeedValue = v end, 16, 100, 1, "%.0f")
-yPos = yPos + 44
-
-addToggle(yPos, "ESP", function() return CONFIG.ESP end, function(v) CONFIG.ESP = v end)
-yPos = yPos + 32
-
-addToggle(yPos, "Fly", function() return CONFIG.Fly end, function(v) CONFIG.Fly = v end)
-
-local drag, dStart, sPos, dInput = false, nil, nil, nil
-title.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        drag = true
-        dStart = i.Position
-        sPos = main.Position
-        i.Changed:Connect(function()
-            if i.UserInputState == Enum.UserInputState.End then drag = false end
-        end)
+minusBtn.MouseButton1Click:Connect(function()
+    CONFIG.GrowPixels = math.max(0, CONFIG.GrowPixels - 1)
+    pxLabel.Text = tostring(CONFIG.GrowPixels)
+    if CONFIG.HitboxGrow then
+        restoreHitboxes()
+        growHitboxes()
     end
 end)
-title.InputChanged:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
-        dInput = i
-    end
-end)
-UserInputService.InputChanged:Connect(function(i)
-    if drag and i == dInput then
-        local d = i.Position - dStart
-        main.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
+
+plusBtn.MouseButton1Click:Connect(function()
+    CONFIG.GrowPixels = CONFIG.GrowPixels + 1
+    pxLabel.Text = tostring(CONFIG.GrowPixels)
+    if CONFIG.HitboxGrow then
+        restoreHitboxes()
+        growHitboxes()
     end
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
-    main.Visible = false
+    CONFIG.Desync = false
+    stopDesync()
+    CONFIG.HitboxGrow = false
+    restoreHitboxes()
+    sg:Destroy()
 end)
 
-UserInputService.InputBegan:Connect(function(input, gp)
-    if gp then return end
-    if input.KeyCode == Enum.KeyCode.M then
-        main.Visible = not main.Visible
+local dragging, dragStart, startPos, dragInput = false, nil, nil, nil
+
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = main.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
     end
 end)
+
+title.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        local delta = input.Position - dragStart
+        main.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + delta.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+refreshDesync()
+refreshHitbox()
