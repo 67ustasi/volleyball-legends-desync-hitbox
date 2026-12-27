@@ -5,7 +5,7 @@ local LocalPlayer = Players.LocalPlayer
 
 local CONFIG = {
     Desync = false,
-    DesyncDelay = 0.3,
+    DesyncDelay = 0.25,
     HitboxGrow = false,
     GrowPixels = 2,
     ReapplyInterval = 0.2,
@@ -15,7 +15,7 @@ local CONFIG = {
     },
 }
 
-local RESTORE_BIND_NAME = "PotatoVBL_RestoreRealCF"
+local BIND_NAME = "PotatoVBL_DesyncRestore"
 local history = {}
 local realCF = nil
 local desyncHeartbeatConn = nil
@@ -26,17 +26,42 @@ local function stopDesync()
         desyncHeartbeatConn = nil
     end
     pcall(function()
-        RunService:UnbindFromRenderStep(RESTORE_BIND_NAME)
+        RunService:UnbindFromRenderStep(BIND_NAME)
     end)
     history = {}
     local char = LocalPlayer.Character
     if char then
         local root = char:FindFirstChild("HumanoidRootPart")
         local hum = char:FindFirstChildOfClass("Humanoid")
-        if root and realCF then root.CFrame = realCF end
-        if hum then hum.CameraOffset = Vector3.zero end
+        if root and realCF then
+            root.CFrame = realCF
+        end
+        if hum then
+            hum.CameraOffset = Vector3.zero
+        end
     end
     realCF = nil
+end
+
+local function sampleHistory(now, delay)
+    local target = now - delay
+    local n = #history
+    if n == 0 then return nil end
+    if n == 1 then return history[1].cf end
+
+    for i = 1, n - 1 do
+        local newer = history[i]
+        local older = history[i + 1]
+        if older.t <= target and newer.t >= target then
+            local span = newer.t - older.t
+            local alpha = 0
+            if span > 0 then
+                alpha = (target - older.t) / span
+            end
+            return older.cf:Lerp(newer.cf, alpha)
+        end
+    end
+    return history[n].cf
 end
 
 local function startDesync()
@@ -45,16 +70,20 @@ local function startDesync()
     realCF = nil
 
     pcall(function()
-        RunService:UnbindFromRenderStep(RESTORE_BIND_NAME)
+        RunService:UnbindFromRenderStep(BIND_NAME)
     end)
 
-    RunService:BindToRenderStep(RESTORE_BIND_NAME, Enum.RenderPriority.Camera.Value - 1, function()
+    RunService:BindToRenderStep(BIND_NAME, Enum.RenderPriority.Camera.Value - 10, function()
         if not CONFIG.Desync then return end
         local char = LocalPlayer.Character
         if not char then return end
         local root = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
         if root and realCF then
             root.CFrame = realCF
+        end
+        if hum then
+            hum.CameraOffset = Vector3.zero
         end
     end)
 
@@ -66,24 +95,22 @@ local function startDesync()
         if not root then return end
 
         local now = os.clock()
-        realCF = root.CFrame
-        table.insert(history, 1, { t = now, cf = realCF })
+        local cf = root.CFrame
+        realCF = cf
 
-        local maxAge = CONFIG.DesyncDelay + 1
+        table.insert(history, 1, { t = now, cf = cf })
+
+        local maxAge = CONFIG.DesyncDelay + 0.5
         while #history > 0 and (now - history[#history].t) > maxAge do
             table.remove(history)
         end
 
-        local targetTime = now - CONFIG.DesyncDelay
-        local delayedCF = realCF
-        for i = 1, #history do
-            if history[i].t <= targetTime then
-                delayedCF = history[i].cf
-                break
+        if (now - history[#history].t) >= CONFIG.DesyncDelay then
+            local delayed = sampleHistory(now, CONFIG.DesyncDelay)
+            if delayed then
+                root.CFrame = delayed
             end
         end
-
-        root.CFrame = delayedCF
     end)
 end
 
@@ -246,7 +273,7 @@ local function makeToggle(y, text)
     return btn
 end
 
-local desyncBtn = makeToggle(42, "Desync 0.3s: OFF")
+local desyncBtn = makeToggle(42, "Desync 0.25s: OFF")
 local hitboxBtn = makeToggle(84, "Hitbox Grow: OFF")
 
 local minusBtn = Instance.new("TextButton")
@@ -288,7 +315,7 @@ pc.CornerRadius = UDim.new(0, 6)
 pc.Parent = plusBtn
 
 local function refreshDesync()
-    desyncBtn.Text = "Desync 0.3s: " .. (CONFIG.Desync and "ON" or "OFF")
+    desyncBtn.Text = "Desync 0.25s: " .. (CONFIG.Desync and "ON" or "OFF")
     desyncBtn.BackgroundColor3 = CONFIG.Desync and ON_COLOR or OFF_COLOR
 end
 
