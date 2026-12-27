@@ -37,36 +37,35 @@ LocalPlayer.CharacterAdded:Connect(function()
     if CONFIG.HitboxGrow then
         task.wait(0.15)
         if CONFIG.HitboxGrow then
-            local function apply()
-                local char = LocalPlayer.Character
-                if not char then return end
+            local char = LocalPlayer.Character
+            if char then
                 local cam = Workspace.CurrentCamera
-                if not cam then return end
-                for _, part in ipairs(char:GetDescendants()) do
-                    if part:IsA("BasePart") then
-                        local name = part.Name
-                        local parentName = part.Parent and part.Parent.Name or ""
-                        local match = false
-                        for _, target in ipairs(CONFIG.HitboxNames) do
-                            if name == target or string.find(parentName, target, 1, true) then
-                                match = true
-                                break
+                if cam then
+                    for _, part in ipairs(char:GetDescendants()) do
+                        if part:IsA("BasePart") then
+                            local name = part.Name
+                            local parentName = part.Parent and part.Parent.Name or ""
+                            local match = false
+                            for _, target in ipairs(CONFIG.HitboxNames) do
+                                if name == target or string.find(parentName, target, 1, true) then
+                                    match = true
+                                    break
+                                end
                             end
-                        end
-                        if match then
-                            local base = originalSizes[part] or part.Size
-                            originalSizes[part] = base
-                            local dist = (part.Position - cam.CFrame.Position).Magnitude
-                            if dist < 1 then dist = 1 end
-                            local visibleHeight = 2 * dist * math.tan(math.rad(cam.FieldOfView) / 2)
-                            local studsPerPixel = visibleHeight / cam.ViewportSize.Y
-                            local grow = CONFIG.GrowPixels * studsPerPixel
-                            part.Size = base + Vector3.new(grow, grow, grow)
+                            if match then
+                                local base = originalSizes[part] or part.Size
+                                originalSizes[part] = base
+                                local dist = (part.Position - cam.CFrame.Position).Magnitude
+                                if dist < 1 then dist = 1 end
+                                local visibleHeight = 2 * dist * math.tan(math.rad(cam.FieldOfView) / 2)
+                                local studsPerPixel = visibleHeight / cam.ViewportSize.Y
+                                local grow = CONFIG.GrowPixels * studsPerPixel
+                                part.Size = base + Vector3.new(grow, grow, grow)
+                            end
                         end
                     end
                 end
             end
-            apply()
         end
     end
 end)
@@ -231,11 +230,12 @@ sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 sg.Parent = parentGui
 
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 240, 0, 175)
+main.Size = UDim2.new(0, 260, 0, 250)
 main.Position = UDim2.new(0, 20, 0, 80)
 main.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 main.BorderSizePixel = 0
 main.Active = true
+main.Visible = false
 main.Parent = sg
 local uic = Instance.new("UICorner")
 uic.CornerRadius = UDim.new(0, 8)
@@ -254,7 +254,7 @@ local titleLbl = Instance.new("TextLabel")
 titleLbl.Size = UDim2.new(1, -44, 1, 0)
 titleLbl.Position = UDim2.new(0, 10, 0, 0)
 titleLbl.BackgroundTransparency = 1
-titleLbl.Text = "Potato VBL"
+titleLbl.Text = "Potato VBL [M]"
 titleLbl.TextColor3 = Color3.fromRGB(220, 220, 230)
 titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 titleLbl.Font = Enum.Font.GothamBold
@@ -295,9 +295,47 @@ end
 local desyncBtn = makeToggle(42, "Desync: OFF")
 local hitboxBtn = makeToggle(84, "Hitbox Grow: OFF")
 
+local delayMinus = Instance.new("TextButton")
+delayMinus.Size = UDim2.new(0, 36, 0, 28)
+delayMinus.Position = UDim2.new(0, 10, 0, 126)
+delayMinus.BackgroundColor3 = Color3.fromRGB(52, 52, 62)
+delayMinus.BorderSizePixel = 0
+delayMinus.Text = "-"
+delayMinus.TextColor3 = Color3.fromRGB(240, 240, 240)
+delayMinus.Font = Enum.Font.GothamBold
+delayMinus.TextSize = 16
+delayMinus.Parent = main
+local dmc = Instance.new("UICorner")
+dmc.CornerRadius = UDim.new(0, 6)
+dmc.Parent = delayMinus
+
+local delayLabel = Instance.new("TextLabel")
+delayLabel.Size = UDim2.new(1, -92, 0, 28)
+delayLabel.Position = UDim2.new(0, 46, 0, 126)
+delayLabel.BackgroundTransparency = 1
+delayLabel.Text = "Delay: " .. string.format("%.2f", CONFIG.DesyncDelay) .. "s"
+delayLabel.TextColor3 = Color3.fromRGB(220, 220, 230)
+delayLabel.Font = Enum.Font.Gotham
+delayLabel.TextSize = 12
+delayLabel.Parent = main
+
+local delayPlus = Instance.new("TextButton")
+delayPlus.Size = UDim2.new(0, 36, 0, 28)
+delayPlus.Position = UDim2.new(1, -46, 0, 126)
+delayPlus.BackgroundColor3 = Color3.fromRGB(52, 52, 62)
+delayPlus.BorderSizePixel = 0
+delayPlus.Text = "+"
+delayPlus.TextColor3 = Color3.fromRGB(240, 240, 240)
+delayPlus.Font = Enum.Font.GothamBold
+delayPlus.TextSize = 16
+delayPlus.Parent = main
+local dpc = Instance.new("UICorner")
+dpc.CornerRadius = UDim.new(0, 6)
+dpc.Parent = delayPlus
+
 local minusBtn = Instance.new("TextButton")
-minusBtn.Size = UDim2.new(0, 40, 0, 30)
-minusBtn.Position = UDim2.new(0, 10, 0, 128)
+minusBtn.Size = UDim2.new(0, 36, 0, 28)
+minusBtn.Position = UDim2.new(0, 10, 0, 162)
 minusBtn.BackgroundColor3 = Color3.fromRGB(52, 52, 62)
 minusBtn.BorderSizePixel = 0
 minusBtn.Text = "-"
@@ -310,18 +348,18 @@ mc.CornerRadius = UDim.new(0, 6)
 mc.Parent = minusBtn
 
 local pxLabel = Instance.new("TextLabel")
-pxLabel.Size = UDim2.new(1, -110, 0, 30)
-pxLabel.Position = UDim2.new(0, 55, 0, 128)
+pxLabel.Size = UDim2.new(1, -92, 0, 28)
+pxLabel.Position = UDim2.new(0, 46, 0, 162)
 pxLabel.BackgroundTransparency = 1
-pxLabel.Text = tostring(CONFIG.GrowPixels)
+pxLabel.Text = "Grow: " .. tostring(CONFIG.GrowPixels) .. " px"
 pxLabel.TextColor3 = Color3.fromRGB(220, 220, 230)
 pxLabel.Font = Enum.Font.Gotham
-pxLabel.TextSize = 13
+pxLabel.TextSize = 12
 pxLabel.Parent = main
 
 local plusBtn = Instance.new("TextButton")
-plusBtn.Size = UDim2.new(0, 40, 0, 30)
-plusBtn.Position = UDim2.new(1, -50, 0, 128)
+plusBtn.Size = UDim2.new(0, 36, 0, 28)
+plusBtn.Position = UDim2.new(1, -46, 0, 162)
 plusBtn.BackgroundColor3 = Color3.fromRGB(52, 52, 62)
 plusBtn.BorderSizePixel = 0
 plusBtn.Text = "+"
@@ -355,9 +393,19 @@ hitboxBtn.MouseButton1Click:Connect(function()
     refreshHitbox()
 end)
 
+delayMinus.MouseButton1Click:Connect(function()
+    CONFIG.DesyncDelay = math.max(0.05, CONFIG.DesyncDelay - 0.05)
+    delayLabel.Text = "Delay: " .. string.format("%.2f", CONFIG.DesyncDelay) .. "s"
+end)
+
+delayPlus.MouseButton1Click:Connect(function()
+    CONFIG.DesyncDelay = math.min(1.0, CONFIG.DesyncDelay + 0.05)
+    delayLabel.Text = "Delay: " .. string.format("%.2f", CONFIG.DesyncDelay) .. "s"
+end)
+
 minusBtn.MouseButton1Click:Connect(function()
     CONFIG.GrowPixels = math.max(0, CONFIG.GrowPixels - 1)
-    pxLabel.Text = tostring(CONFIG.GrowPixels)
+    pxLabel.Text = "Grow: " .. tostring(CONFIG.GrowPixels) .. " px"
     if CONFIG.HitboxGrow then
         restoreHitboxes()
         growHitboxes()
@@ -366,7 +414,7 @@ end)
 
 plusBtn.MouseButton1Click:Connect(function()
     CONFIG.GrowPixels = CONFIG.GrowPixels + 1
-    pxLabel.Text = tostring(CONFIG.GrowPixels)
+    pxLabel.Text = "Grow: " .. tostring(CONFIG.GrowPixels) .. " px"
     if CONFIG.HitboxGrow then
         restoreHitboxes()
         growHitboxes()
@@ -374,11 +422,14 @@ plusBtn.MouseButton1Click:Connect(function()
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
-    CONFIG.Desync = false
-    stopDesync()
-    CONFIG.HitboxGrow = false
-    restoreHitboxes()
-    sg:Destroy()
+    main.Visible = false
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.M then
+        main.Visible = not main.Visible
+    end
 end)
 
 local dragging, dragStart, startPos, dragInput = false, nil, nil, nil
