@@ -1,1 +1,1 @@
-loadstring(game:HttpGet(''https://raw.githubusercontent.com/67ustasi/volleyball-legends-desync-hitbox/refs/heads/main/vbl.lua''))();
+loadstring(game:HttpGet(''https://raw.githubusercontent.com/67ustasi/volleyball-legends-desync-hitbox/refs/heads/main/vbl.luaa''))();
