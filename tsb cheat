@@ -1,0 +1,332 @@
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local UserInputService  = game:GetService("UserInputService")
+local Workspace         = game:GetService("Workspace")
+local LocalPlayer       = Players.LocalPlayer
+
+local CONFIG = {
+    AutoParry        = false,
+    ParryRange       = 18,
+    AutoDodge        = false,
+    KillAura         = false,
+    KillAuraRange    = 20,
+    KillAuraMode     = "Slow",
+    AntiRagdoll      = true,
+    AntiVoid         = true,
+    SpeedHack        = false,
+    SpeedValue       = 24,
+    JumpPower        = 50,
+    ESP              = false,
+    Fly              = false,
+    FlySpeed         = 60,
+}
+
+local LocalChar, LocalRoot, LocalHum = nil, nil, nil
+
+local function updateLocal()
+    LocalChar = LocalPlayer.Character
+    if LocalChar then
+        LocalRoot = LocalChar:FindFirstChild("HumanoidRootPart")
+        LocalHum  = LocalChar:FindFirstChildOfClass("Humanoid")
+    else
+        LocalRoot, LocalHum = nil, nil
+    end
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.35)
+    updateLocal()
+end)
+updateLocal()
+
+local function getEnemies()
+    local list = {}
+    if not LocalRoot then return list end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local root = plr.Character:FindFirstChild("HumanoidRootPart")
+            local hum  = plr.Character:FindFirstChildOfClass("Humanoid")
+            if root and hum and hum.Health > 0 then
+                local dist = (root.Position - LocalRoot.Position).Magnitude
+                table.insert(list, { plr = plr, root = root, hum = hum, dist = dist })
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.dist < b.dist end)
+    return list
+end
+
+RunService.Heartbeat:Connect(function()
+    updateLocal()
+    if not LocalChar or not LocalRoot or not LocalHum then return end
+
+    if CONFIG.AntiRagdoll then
+        for _, v in ipairs(LocalChar:GetDescendants()) do
+            if v:IsA("BoolValue") and v.Name == "Ragdolled" and v.Value then
+                v.Value = false
+            end
+        end
+        if LocalHum.PlatformStand then
+            LocalHum.PlatformStand = false
+        end
+    end
+
+    if CONFIG.AntiVoid and LocalRoot.Position.Y < -50 then
+        LocalRoot.CFrame = CFrame.new(0, 50, 0)
+        if LocalRoot.AssemblyLinearVelocity then
+            LocalRoot.AssemblyLinearVelocity = Vector3.zero
+        end
+    end
+
+    if CONFIG.SpeedHack then
+        LocalHum.WalkSpeed = CONFIG.SpeedValue
+    end
+    LocalHum.JumpPower = CONFIG.JumpPower
+
+    if CONFIG.Fly then
+        if not LocalRoot:FindFirstChild("PotatoFly") then
+            local bv = Instance.new("BodyVelocity")
+            bv.Name = "PotatoFly"
+            bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+            bv.Velocity = Vector3.zero
+            bv.Parent = LocalRoot
+        end
+        local bv = LocalRoot:FindFirstChild("PotatoFly")
+        if bv then
+            local cam = Workspace.CurrentCamera
+            local move = Vector3.zero
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += cam.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= cam.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= cam.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += cam.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.new(0, 1, 0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.new(0, 1, 0) end
+            bv.Velocity = move * CONFIG.FlySpeed
+        end
+    else
+        local bv = LocalRoot:FindFirstChild("PotatoFly")
+        if bv then bv:Destroy() end
+    end
+end)
+
+local function fireKey(key)
+    local vim = game:GetService("VirtualInputManager")
+    vim:SendKeyEvent(true, key, false, game)
+    task.wait(0.03)
+    vim:SendKeyEvent(false, key, false, game)
+end
+
+RunService.Heartbeat:Connect(function()
+    if not LocalRoot or not LocalChar then return end
+    if not (CONFIG.AutoParry or CONFIG.AutoDodge) then return end
+
+    for _, e in ipairs(getEnemies()) do
+        if e.dist <= CONFIG.ParryRange then
+            local playing = false
+            local hum = e.plr.Character and e.plr.Character:FindFirstChildOfClass("Humanoid")
+            local animator = hum and hum:FindFirstChildOfClass("Animator")
+            if animator then
+                for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+                    local name = track.Animation and track.Animation.Name or ""
+                    if name:find("Attack") or name:find("Punch") or name:find("M1") then
+                        playing = true
+                        break
+                    end
+                end
+            end
+            if playing then
+                if CONFIG.AutoParry then fireKey(Enum.KeyCode.F) end
+                if CONFIG.AutoDodge then fireKey(Enum.KeyCode.Q) end
+                break
+            end
+        end
+    end
+end)
+
+local function getRemote(namePart)
+    local reps = game:GetService("ReplicatedStorage")
+    for _, v in ipairs(reps:GetDescendants()) do
+        if v:IsA("RemoteEvent") and v.Name:lower():find(namePart:lower()) then
+            return v
+        end
+    end
+    return nil
+end
+
+local hitRemote = getRemote("Hit") or getRemote("Attack") or getRemote("Damage")
+
+RunService.Heartbeat:Connect(function()
+    if not CONFIG.KillAura or not LocalRoot then return end
+    local enemies = getEnemies()
+    local targets = {}
+    for _, e in ipairs(enemies) do
+        if e.dist <= CONFIG.KillAuraRange then
+            table.insert(targets, e)
+        end
+    end
+    if #targets == 0 then return end
+    if hitRemote then
+        for _, t in ipairs(targets) do
+            pcall(function()
+                hitRemote:FireServer(t.plr.Character, "M1", { t.root })
+            end)
+        end
+    end
+    if CONFIG.KillAuraMode == "Fast" then
+        for _, t in ipairs(targets) do
+            pcall(function()
+                t.hum:TakeDamage(5)
+            end)
+        end
+    end
+end)
+
+local espFolder = Instance.new("Folder")
+espFolder.Name = "PotatoTBG_ESP"
+espFolder.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local function clearESP()
+    for _, v in ipairs(espFolder:GetChildren()) do v:Destroy() end
+end
+
+RunService.RenderStepped:Connect(function()
+    if not CONFIG.ESP then
+        if #espFolder:GetChildren() > 0 then clearESP() end
+        return
+    end
+    clearESP()
+    local cam = Workspace.CurrentCamera
+    for _, e in ipairs(getEnemies()) do
+        local pos, onScreen = cam:WorldToViewportPoint(e.root.Position + Vector3.new(0, 3, 0))
+        if onScreen then
+            local lbl = Instance.new("TextLabel")
+            lbl.Size = UDim2.new(0, 140, 0, 28)
+            lbl.Position = UDim2.new(0, pos.X - 70, 0, pos.Y - 28)
+            lbl.BackgroundTransparency = 1
+            lbl.Text = string.format("%s | %d HP | %dm", e.plr.Name, math.floor(e.hum.Health), math.floor(e.dist))
+            lbl.TextColor3 = Color3.fromRGB(255, 80, 80)
+            lbl.TextStrokeTransparency = 0.4
+            lbl.TextScaled = true
+            lbl.Font = Enum.Font.Code
+            lbl.Parent = espFolder
+        end
+    end
+end)
+
+local parentGui = (gethui and gethui()) or game:GetService("CoreGui")
+local oldGui = parentGui:FindFirstChild("PotatoTBG")
+if oldGui then oldGui:Destroy() end
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "PotatoTBG"
+sg.ResetOnSpawn = false
+sg.Parent = parentGui
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 250, 0, 340)
+main.Position = UDim2.new(0, 20, 0, 80)
+main.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+main.BorderSizePixel = 0
+main.Active = true
+main.Visible = false
+main.Parent = sg
+local uic = Instance.new("UICorner")
+uic.CornerRadius = UDim.new(0, 8)
+uic.Parent = main
+
+local title = Instance.new("Frame")
+title.Size = UDim2.new(1, 0, 0, 32)
+title.BackgroundColor3 = Color3.fromRGB(34, 34, 42)
+title.BorderSizePixel = 0
+title.Parent = main
+local tc = Instance.new("UICorner")
+tc.CornerRadius = UDim.new(0, 8)
+tc.Parent = title
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -40, 1, 0)
+titleLbl.Position = UDim2.new(0, 10, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "Potato TBG [M]"
+titleLbl.TextColor3 = Color3.fromRGB(230, 230, 235)
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 14
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Parent = title
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 28, 0, 28)
+closeBtn.Position = UDim2.new(1, -30, 0, 2)
+closeBtn.BackgroundTransparency = 1
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(220, 220, 230)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.Parent = title
+
+local ON_COLOR  = Color3.fromRGB(46, 125, 50)
+local OFF_COLOR = Color3.fromRGB(55, 55, 65)
+
+local function addToggle(y, label, getVal, setVal)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -20, 0, 30)
+    btn.Position = UDim2.new(0, 10, 0, y)
+    btn.BackgroundColor3 = getVal() and ON_COLOR or OFF_COLOR
+    btn.BorderSizePixel = 0
+    btn.Text = label .. (getVal() and ": ON" or ": OFF")
+    btn.TextColor3 = Color3.fromRGB(240, 240, 240)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 12
+    btn.Parent = main
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = btn
+    btn.MouseButton1Click:Connect(function()
+        setVal(not getVal())
+        btn.Text = label .. (getVal() and ": ON" or ": OFF")
+        btn.BackgroundColor3 = getVal() and ON_COLOR or OFF_COLOR
+    end)
+    return btn
+end
+
+addToggle(42,  "Auto Parry",   function() return CONFIG.AutoParry end,   function(v) CONFIG.AutoParry = v end)
+addToggle(76,  "Auto Dodge",   function() return CONFIG.AutoDodge end,   function(v) CONFIG.AutoDodge = v end)
+addToggle(110, "Kill Aura",    function() return CONFIG.KillAura end,    function(v) CONFIG.KillAura = v end)
+addToggle(144, "Anti Ragdoll", function() return CONFIG.AntiRagdoll end, function(v) CONFIG.AntiRagdoll = v end)
+addToggle(178, "Anti Void",    function() return CONFIG.AntiVoid end,    function(v) CONFIG.AntiVoid = v end)
+addToggle(212, "Speed Hack",   function() return CONFIG.SpeedHack end,   function(v) CONFIG.SpeedHack = v end)
+addToggle(246, "ESP",          function() return CONFIG.ESP end,         function(v) CONFIG.ESP = v end)
+addToggle(280, "Fly",          function() return CONFIG.Fly end,         function(v) CONFIG.Fly = v end)
+
+local drag, dStart, sPos, dInput = false, nil, nil, nil
+title.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        drag = true
+        dStart = i.Position
+        sPos = main.Position
+        i.Changed:Connect(function()
+            if i.UserInputState == Enum.UserInputState.End then drag = false end
+        end)
+    end
+end)
+title.InputChanged:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
+        dInput = i
+    end
+end)
+UserInputService.InputChanged:Connect(function(i)
+    if drag and i == dInput then
+        local d = i.Position - dStart
+        main.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
+    end
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    main.Visible = false
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.M then
+        main.Visible = not main.Visible
+    end
+end)
